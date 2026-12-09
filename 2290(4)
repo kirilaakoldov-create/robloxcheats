@@ -1,0 +1,392 @@
+const CART_KEY = "kubnitsa-cart";
+
+const state = {
+  category: "all",
+  sort: "featured",
+  query: "",
+  cart: loadCart(),
+  view: "shop"
+};
+
+const money = new Intl.NumberFormat("ru-RU", {
+  style: "currency",
+  currency: "RUB",
+  maximumFractionDigits: 0
+});
+
+const grid = document.getElementById("grid");
+const stage = document.getElementById("stage");
+const shop = document.getElementById("shop");
+const cartEl = document.getElementById("cart");
+const shade = document.getElementById("shade");
+const cartBody = document.getElementById("cart-body");
+const cartCount = document.getElementById("cart-count");
+const cartTotal = document.getElementById("cart-total");
+const cartOpen = document.getElementById("cart-open");
+const toCheckout = document.getElementById("to-checkout");
+const resultCount = document.getElementById("result-count");
+
+function loadCart() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CART_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCart() {
+  localStorage.setItem(CART_KEY, JSON.stringify(state.cart));
+}
+
+function productById(id) {
+  return PRODUCTS.find((item) => item.id === id);
+}
+
+function cartQty() {
+  return Object.values(state.cart).reduce((sum, qty) => sum + qty, 0);
+}
+
+function cartSum() {
+  return Object.entries(state.cart).reduce((sum, [id, qty]) => {
+    const product = productById(id);
+    return product ? sum + product.price * qty : sum;
+  }, 0);
+}
+
+function filteredProducts() {
+  const query = state.query.trim().toLowerCase();
+  let list = PRODUCTS.filter((item) => {
+    const inCategory = state.category === "all" || item.category === state.category;
+    const haystack = `${item.title} ${item.lead} ${item.categoryLabel}`.toLowerCase();
+    return inCategory && (!query || haystack.includes(query));
+  });
+  if (state.sort === "price-asc") list = [...list].sort((a, b) => a.price - b.price);
+  if (state.sort === "price-desc") list = [...list].sort((a, b) => b.price - a.price);
+  return list;
+}
+
+function cube(tone) {
+  const faces = {
+    coral: ["#ff4d1c", "#1a140e", "#dff25a"],
+    blue: ["#3d5bff", "#1a140e", "#f3ead7"],
+    sand: ["#e2a15a", "#1a140e", "#ff4d1c"],
+    lime: ["#dff25a", "#1a140e", "#3d5bff"]
+  };
+  const [top, left, right] = faces[tone] || faces.coral;
+  return `
+    <svg class="cube" viewBox="0 0 64 64" aria-hidden="true">
+      <polygon points="32,6 56,18 32,30 8,18" fill="${top}"/>
+      <polygon points="8,18 32,30 32,54 8,42" fill="${left}"/>
+      <polygon points="56,18 32,30 32,54 56,42" fill="${right}"/>
+    </svg>`;
+}
+
+function addToCart(id, qty = 1) {
+  const next = (state.cart[id] || 0) + qty;
+  state.cart[id] = Math.min(9, Math.max(1, next));
+  saveCart();
+  renderCart();
+  renderGrid();
+}
+
+function setQty(id, qty) {
+  if (qty <= 0) delete state.cart[id];
+  else state.cart[id] = Math.min(9, qty);
+  saveCart();
+  renderCart();
+  renderGrid();
+  if (state.view === "checkout") renderCheckoutSummary();
+}
+
+function openCart() {
+  cartEl.classList.add("is-open");
+  cartEl.setAttribute("aria-hidden", "false");
+  cartOpen.setAttribute("aria-expanded", "true");
+  shade.hidden = false;
+}
+
+function closeCart() {
+  cartEl.classList.remove("is-open");
+  cartEl.setAttribute("aria-hidden", "true");
+  cartOpen.setAttribute("aria-expanded", "false");
+  shade.hidden = true;
+}
+
+function showShop() {
+  state.view = "shop";
+  shop.hidden = false;
+  stage.hidden = true;
+  stage.innerHTML = "";
+  document.getElementById("catalog").scrollIntoView({ block: "start" });
+}
+
+function showStage(html) {
+  state.view = "stage";
+  shop.hidden = true;
+  stage.hidden = false;
+  stage.innerHTML = html;
+  window.scrollTo(0, 0);
+}
+
+function renderGrid() {
+  const list = filteredProducts();
+  resultCount.textContent = `${list.length} из ${PRODUCTS.length}`;
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty"><h3>На полке пусто</h3><p>По этому запросу модификаций нет. Сбросьте поиск или выберите раздел «Все».</p></div>`;
+    return;
+  }
+  grid.innerHTML = list.map((item) => `
+    <article class="card">
+      <div class="card-top tone-${item.tone}">
+        ${item.badge ? `<span class="badge">${item.badge}</span>` : ""}
+        ${cube(item.tone)}
+      </div>
+      <div class="card-body">
+        <div class="kicker">${item.categoryLabel}</div>
+        <h3>${item.title}</h3>
+        <p>${item.lead}</p>
+        <div class="price">
+          <span>${money.format(item.price)}</span>
+          ${item.oldPrice ? `<s>${money.format(item.oldPrice)}</s>` : ""}
+        </div>
+        <button class="linkish" type="button" data-open="${item.id}">Подробнее</button>
+        <button class="btn btn-dark" type="button" data-add="${item.id}">
+          ${state.cart[item.id] ? `В корзине · ${state.cart[item.id]}` : "В корзину"}
+        </button>
+      </div>
+    </article>
+  `).join("");
+}
+
+function renderCart() {
+  const entries = Object.entries(state.cart);
+  cartCount.textContent = String(cartQty());
+  cartTotal.textContent = money.format(cartSum());
+  toCheckout.disabled = entries.length === 0;
+  if (!entries.length) {
+    cartBody.innerHTML = `<p>Корзина пустая. Добавьте карту, модель или систему из каталога.</p>`;
+    return;
+  }
+  cartBody.innerHTML = entries.map(([id, qty]) => {
+    const item = productById(id);
+    if (!item) return "";
+    return `
+      <div class="cart-item">
+        <div>
+          <strong>${item.title}</strong>
+          <div class="muted">${money.format(item.price)}</div>
+          <button class="linkish" type="button" data-remove="${id}">Убрать</button>
+        </div>
+        <div>
+          <div class="qty">
+            <button type="button" data-dec="${id}" aria-label="Меньше ${item.title}">−</button>
+            <span>${qty}</span>
+            <button type="button" data-inc="${id}" aria-label="Больше ${item.title}">+</button>
+          </div>
+          <div>${money.format(item.price * qty)}</div>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function openProduct(id) {
+  const item = productById(id);
+  if (!item) return;
+  closeCart();
+  showStage(`
+    <button class="back" type="button" data-nav="shop">← В каталог</button>
+    <article class="sheet">
+      <div class="sheet-visual tone-${item.tone}">${cube(item.tone)}</div>
+      <div class="sheet-copy">
+        <div class="kicker">${item.categoryLabel}</div>
+        <h2>${item.title}</h2>
+        <p>${item.description}</p>
+        <div class="meta">
+          <span>${item.size}</span>
+          <span>${item.format}</span>
+        </div>
+        <div class="price">
+          <span>${money.format(item.price)}</span>
+          ${item.oldPrice ? `<s>${money.format(item.oldPrice)}</s>` : ""}
+        </div>
+        <ul class="includes">
+          ${item.includes.map((line) => `<li>${line}</li>`).join("")}
+        </ul>
+        <div class="stage-actions">
+          <button class="btn btn-dark" type="button" data-add="${item.id}">В корзину</button>
+          <button class="btn btn-lime" type="button" data-buy="${item.id}">Оформить этот товар</button>
+        </div>
+      </div>
+    </article>
+  `);
+}
+
+function renderCheckoutSummary() {
+  const box = document.getElementById("slip-lines");
+  if (!box) return;
+  const entries = Object.entries(state.cart);
+  box.innerHTML = entries.map(([id, qty]) => {
+    const item = productById(id);
+    if (!item) return "";
+    return `<div class="line"><span>${item.title} × ${qty}</span><span>${money.format(item.price * qty)}</span></div>`;
+  }).join("") + `<div class="line"><strong>Итого</strong><strong>${money.format(cartSum())}</strong></div>`;
+}
+
+function openCheckout() {
+  if (!cartQty()) return;
+  closeCart();
+  showStage(`
+    <button class="back" type="button" data-nav="shop">← В каталог</button>
+    <div class="checkout">
+      <section class="slip">
+        <div class="kicker">Накладная</div>
+        <h2>Ваш заказ</h2>
+        <div id="slip-lines"></div>
+        <p class="muted">Оплата не подключена. После кнопки заказ запишется в этот браузер и получит номер.</p>
+      </section>
+      <form class="form" id="checkout-form" novalidate>
+        <h2>Куда прислать файлы</h2>
+        <label class="field">Имя
+          <input id="buyer-name" name="name" required minlength="2" autocomplete="name">
+          <span class="error" id="name-error"></span>
+        </label>
+        <label class="field">Почта
+          <input id="buyer-email" name="email" type="email" required autocomplete="email">
+          <span class="error" id="email-error"></span>
+        </label>
+        <label class="field">Комментарий
+          <textarea id="buyer-note" name="note" placeholder="Например: нужен вариант без ночного света"></textarea>
+        </label>
+        <button class="btn btn-dark btn-block" type="submit">Подтвердить демо-заказ</button>
+      </form>
+    </div>
+  `);
+  renderCheckoutSummary();
+  document.getElementById("checkout-form").addEventListener("submit", submitOrder);
+}
+
+function submitOrder(event) {
+  event.preventDefault();
+  const name = document.getElementById("buyer-name");
+  const email = document.getElementById("buyer-email");
+  const note = document.getElementById("buyer-note");
+  const nameError = document.getElementById("name-error");
+  const emailError = document.getElementById("email-error");
+  nameError.textContent = "";
+  emailError.textContent = "";
+  let valid = true;
+  if (name.value.trim().length < 2) {
+    nameError.textContent = "Напишите имя, хотя бы два символа.";
+    valid = false;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) {
+    emailError.textContent = "Нужна почта вида name@mail.ru.";
+    valid = false;
+  }
+  if (!valid || !cartQty()) return;
+
+  const order = {
+    id: "КБ-" + Math.floor(1000 + Math.random() * 9000),
+    name: name.value.trim(),
+    email: email.value.trim(),
+    note: note.value.trim(),
+    items: Object.entries(state.cart).map(([id, qty]) => {
+      const item = productById(id);
+      return { title: item.title, qty, sum: item.price * qty };
+    }),
+    total: cartSum()
+  };
+  state.cart = {};
+  saveCart();
+  renderCart();
+  showStage(`
+    <section class="success">
+      <div class="kicker">Заказ принят</div>
+      <h2>Накладная ${order.id}</h2>
+      <p>${escapeHtml(order.name)}, файлы в этом демо никуда не отправляются. Запись осталась на странице, почта указана как ${escapeHtml(order.email)}.</p>
+      ${order.items.map((item) => `<div class="line"><span>${item.title} × ${item.qty}</span><span>${money.format(item.sum)}</span></div>`).join("")}
+      <div class="line"><strong>Итого</strong><strong>${money.format(order.total)}</strong></div>
+      ${order.note ? `<p>Комментарий: ${escapeHtml(order.note)}</p>` : ""}
+      <div class="stage-actions">
+        <button class="btn btn-dark" type="button" data-nav="shop">Вернуться в каталог</button>
+      </div>
+    </section>
+  `);
+}
+
+function escapeHtml(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+document.getElementById("search").addEventListener("input", (event) => {
+  state.query = event.target.value;
+  if (state.view !== "shop") showShop();
+  renderGrid();
+});
+
+document.getElementById("search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  document.getElementById("catalog").scrollIntoView();
+});
+
+document.getElementById("sort").addEventListener("change", (event) => {
+  state.sort = event.target.value;
+  renderGrid();
+});
+
+document.querySelectorAll(".chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    state.category = chip.dataset.category;
+    document.querySelectorAll(".chip").forEach((item) => item.classList.toggle("is-on", item === chip));
+    if (state.view !== "shop") showShop();
+    renderGrid();
+  });
+});
+
+document.body.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-add], [data-open], [data-buy], [data-nav], [data-inc], [data-dec], [data-remove]");
+  if (!target) return;
+  if (target.dataset.add) addToCart(target.dataset.add);
+  if (target.dataset.open) openProduct(target.dataset.open);
+  if (target.dataset.buy) {
+    if (!state.cart[target.dataset.buy]) addToCart(target.dataset.buy);
+    openCheckout();
+  }
+  if (target.dataset.nav === "shop") showShop();
+  if (target.dataset.inc) setQty(target.dataset.inc, (state.cart[target.dataset.inc] || 0) + 1);
+  if (target.dataset.dec) setQty(target.dataset.dec, (state.cart[target.dataset.dec] || 0) - 1);
+  if (target.dataset.remove) setQty(target.dataset.remove, 0);
+});
+
+cartOpen.addEventListener("click", openCart);
+document.getElementById("cart-close").addEventListener("click", closeCart);
+shade.addEventListener("click", closeCart);
+toCheckout.addEventListener("click", openCheckout);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeCart();
+});
+
+document.querySelectorAll("[data-nav='shop']").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    showShop();
+  });
+});
+
+document.querySelector("[data-jump='how']").addEventListener("click", (event) => {
+  event.preventDefault();
+  state.view = "shop";
+  shop.hidden = false;
+  stage.hidden = true;
+  stage.innerHTML = "";
+  document.getElementById("how").scrollIntoView({ block: "start" });
+});
+
+renderGrid();
+renderCart();
